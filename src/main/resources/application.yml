@@ -1,0 +1,135 @@
+server:
+  port: 8080
+  # Graceful shutdown — let in-flight requests finish before pod terminates (k8s)
+  shutdown: graceful
+  tomcat:
+    # Tune connection pool for high throughput
+    threads:
+      max: 200
+      min-spare: 20
+    max-connections: 10000
+    accept-count: 100
+
+spring:
+  application:
+    name: health-tracker-api
+
+  # --- Database (Microsoft SQL Server) ---
+  datasource:
+    url: ${DB_URL:jdbc:sqlserver://localhost:1433;databaseName=healthtracker;encrypt=true;trustServerCertificate=true}
+    username: ${DB_USERNAME:sa}
+    password: ${DB_PASSWORD:YourStrong@Password}
+    driver-class-name: com.microsoft.sqlserver.jdbc.SQLServerDriver
+    # HikariCP connection pool — critical for high throughput
+    hikari:
+      maximum-pool-size: 50
+      minimum-idle: 10
+      connection-timeout: 30000
+      idle-timeout: 600000
+      max-lifetime: 1800000
+      pool-name: HealthTrackerHikariPool
+
+  jpa:
+    hibernate:
+      ddl-auto: update            # 'update' auto-creates/alters tables from entities; use 'validate' with Flyway in prod
+    show-sql: false
+    properties:
+      hibernate:
+        dialect: org.hibernate.dialect.SQLServerDialect
+        format_sql: true
+        # Batch inserts/updates for performance
+        jdbc.batch_size: 25
+        order_inserts: true
+        order_updates: true
+
+  # --- Redis ---
+  data:
+    redis:
+      host: ${REDIS_HOST:localhost}
+      port: ${REDIS_PORT:6379}
+      password: ${REDIS_PASSWORD:}
+      lettuce:
+        pool:
+          max-active: 50
+          max-idle: 20
+          min-idle: 5
+          max-wait: 2000ms
+        # Cluster-aware client for Redis Cluster / Azure Cache for Redis
+        cluster:
+          refresh:
+            adaptive: true
+            period: 60s
+
+  # --- Cache ---
+  cache:
+    type: redis
+    redis:
+      time-to-live: 600000       # 10 minutes default TTL (ms)
+      cache-null-values: false
+
+  # --- Lifecycle ---
+  lifecycle:
+    timeout-per-shutdown-phase: 30s
+
+# --- Security / JWT ---
+app:
+  jwt:
+    secret: ${JWT_SECRET:your-super-secret-key-change-this-in-production-minimum-256-bits}
+    expiration-ms: 900000         # 15 minutes access token
+    refresh-expiration-ms: 604800000  # 7 days refresh token
+
+  # Rate limiting (requests per minute per IP)
+  rate-limit:
+    capacity: 100
+    refill-tokens: 100
+    refill-duration-seconds: 60
+
+  cors:
+    allowed-origins: ${CORS_ORIGINS:http://localhost:3000}
+
+# --- Actuator (Kubernetes liveness/readiness probes) ---
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info,metrics,prometheus
+      base-path: /actuator
+  endpoint:
+    health:
+      show-details: when-authorized
+      probes:
+        enabled: true       # Enables /actuator/health/liveness and /readiness
+  health:
+    livenessState:
+      enabled: true
+    readinessState:
+      enabled: true
+
+# --- Swagger ---
+springdoc:
+  api-docs:
+    path: /api-docs
+  swagger-ui:
+    path: /swagger-ui.html
+    operations-sorter: method
+
+logging:
+  level:
+    com.healthtracker: INFO
+    org.springframework.security: WARN
+  pattern:
+    console: "%d{yyyy-MM-dd HH:mm:ss} [%thread] %-5level %logger{36} - %msg%n"
+
+---
+# Production profile — override sensitive defaults via env vars
+spring:
+  config:
+    activate:
+      on-profile: prod
+  jpa:
+    show-sql: false
+
+logging:
+  level:
+    root: WARN
+    com.healthtracker: INFO

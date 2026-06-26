@@ -1,0 +1,12 @@
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: health-tracker-pdb
+  namespace: health-tracker
+spec:
+  # Ensures at least 1 pod is always running during node maintenance,
+  # rolling updates, or cluster upgrades — critical for zero-downtime deployments
+  minAvailable: 1
+  selector:
+    matchLabels:
+      app: health-tracker-api

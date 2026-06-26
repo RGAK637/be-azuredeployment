@@ -1,0 +1,18 @@
+apiVersion: v1
+kind: Service
+metadata:
+  name: health-tracker-api-svc
+  namespace: health-tracker
+  labels:
+    app: health-tracker-api
+spec:
+  # ClusterIP = internal only — the Ingress controller routes external traffic in
+  # Use LoadBalancer if you want a public IP directly (no Ingress)
+  type: ClusterIP
+  selector:
+    app: health-tracker-api   # routes to pods with this label
+  ports:
+    - name: http
+      port: 80
+      targetPort: 8080
+      protocol: TCP

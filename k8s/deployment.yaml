@@ -1,0 +1,132 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: health-tracker-api
+  namespace: health-tracker
+  labels:
+    app: health-tracker-api
+    version: "1.0.0"
+spec:
+  # Start with 2 replicas — HPA will scale this up/down automatically
+  replicas: 2
+
+  selector:
+    matchLabels:
+      app: health-tracker-api
+
+  # Rolling update strategy:
+  # - maxUnavailable: 0  → never take a pod down before a new one is ready (zero downtime)
+  # - maxSurge: 1        → allow 1 extra pod during rollout
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxUnavailable: 0
+      maxSurge: 1
+
+  template:
+    metadata:
+      labels:
+        app: health-tracker-api
+    spec:
+      # Spread pods across different nodes — prevents a single node failure
+      # from taking down all replicas
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: kubernetes.io/hostname
+          whenUnsatisfiable: DoNotSchedule
+          labelSelector:
+            matchLabels:
+              app: health-tracker-api
+
+      containers:
+        - name: api
+          image: your-registry/health-tracker-api:1.0.0
+          imagePullPolicy: Always
+          ports:
+            - containerPort: 8080
+              name: http
+
+          # --- Environment from ConfigMap ---
+          envFrom:
+            - configMapRef:
+                name: health-tracker-config
+
+          # --- Sensitive env from Secret ---
+          env:
+            - name: DB_URL
+              valueFrom:
+                secretKeyRef:
+                  name: health-tracker-secrets
+                  key: DB_URL
+            - name: DB_USERNAME
+              valueFrom:
+                secretKeyRef:
+                  name: health-tracker-secrets
+                  key: DB_USERNAME
+            - name: DB_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: health-tracker-secrets
+                  key: DB_PASSWORD
+            - name: REDIS_HOST
+              valueFrom:
+                secretKeyRef:
+                  name: health-tracker-secrets
+                  key: REDIS_HOST
+            - name: REDIS_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: health-tracker-secrets
+                  key: REDIS_PASSWORD
+            - name: JWT_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: health-tracker-secrets
+                  key: JWT_SECRET
+
+          # --- Resource limits ---
+          # Requests: guaranteed resources Kubernetes reserves for this pod
+          # Limits: hard ceiling — OOM kill if exceeded
+          # These numbers must match your JVM heap settings (-XX:MaxRAMPercentage=75)
+          resources:
+            requests:
+              memory: "512Mi"
+              cpu: "250m"        # 0.25 CPU core
+            limits:
+              memory: "1Gi"
+              cpu: "1000m"       # 1 CPU core
+
+          # --- Liveness probe ---
+          # Kubernetes restarts the pod if this fails repeatedly
+          # (handles JVM deadlocks, infinite loops, etc.)
+          livenessProbe:
+            httpGet:
+              path: /actuator/health/liveness
+              port: 8080
+            initialDelaySeconds: 60    # wait for JVM + Spring to boot
+            periodSeconds: 15
+            failureThreshold: 3
+
+          # --- Readiness probe ---
+          # Kubernetes only sends traffic AFTER this passes
+          # (pod won't receive requests until DB connection + Redis are ready)
+          readinessProbe:
+            httpGet:
+              path: /actuator/health/readiness
+              port: 8080
+            initialDelaySeconds: 30
+            periodSeconds: 10
+            failureThreshold: 3
+
+          # --- Startup probe ---
+          # Gives the app extra time to start before liveness kicks in
+          # Useful for slow cold starts (JVM class loading)
+          startupProbe:
+            httpGet:
+              path: /actuator/health/liveness
+              port: 8080
+            failureThreshold: 30       # 30 * 10s = 5 minutes max startup
+            periodSeconds: 10
+
+      # Allow 30s for in-flight requests to complete when pod is terminated
+      terminationGracePeriodSeconds: 30
